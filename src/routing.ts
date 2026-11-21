@@ -3,6 +3,8 @@ import { defaultWikiSites } from './providers/academic.js';
 import { canonicalUrl } from './evidence.js';
 import { steamTarget } from './providers/entities.js';
 import { specialistSites, declaredReadHosts } from './provider-catalog.js';
+import { npmVersionTarget, rfcNumber } from './providers/official-records.js';
+import { crateVersionTarget, locImageId, rustDocTarget, usgsEventId, w3cTarget } from './official-targets.js';
 
 export const webSearchOrder: SourceName[] = ['exa', 'tavily', 'brave', 'zhipu', 'doubao', 'bing'];
 
@@ -11,6 +13,12 @@ export function specificSource(value: string, config: Config): SourceName | unde
   const url = new URL(value), host = url.hostname.replace(/^www\./, '');
   const declared = config.connectors?.find(item => item.read?.hosts.includes(url.hostname) && new RegExp(item.read.pattern).test(url.pathname));
   if (declared) return declared.id;
+  if (rfcNumber(url)) return 'ietf-rfc';
+  if (npmVersionTarget(url)) return 'npm-registry';
+  if (crateVersionTarget(url) || rustDocTarget(url)) return 'crates-io';
+  if (usgsEventId(url)) return 'usgs-comcat';
+  if (w3cTarget(url)) return 'w3c';
+  if (locImageId(url)) return 'loc-iiif';
   if (host === 'weixin.sogou.com') return url.searchParams.get('type') === '1' ? 'wechat-official-account' : 'wechat-article-history';
   if (host === 'ec.europa.eu' && url.pathname.startsWith('/eurostat/api/dissemination/statistics/1.0/data/')) return 'eurostat';
   if (host === 'api.github.com') return url.hostname === host && /^\/repos\/[^/]+\/[^/]+\/releases\/\d+\/?$/.test(url.pathname) ? 'github' : undefined;
@@ -48,6 +56,10 @@ export function specificSource(value: string, config: Config): SourceName | unde
 export function directTarget(query: string): string | undefined {
   const value = query.trim();
   if (/^https?:\/\/\S+$/i.test(value)) return canonicalUrl(value);
+  const rfc = value.match(/^rfc\s*([1-9]\d{0,7})$/i);
+  if (rfc) return `https://www.rfc-editor.org/rfc/rfc${rfc[1]}.txt`;
+  const earthquake = value.match(/^usgs:\s*([\w-]{1,80})$/i);
+  if (earthquake) return `https://earthquake.usgs.gov/earthquakes/eventpage/${earthquake[1]}`;
   const app = value.match(/^(?:steam|appid):\s*(\d+)$/i);
   if (app) return `https://store.steampowered.com/app/${app[1]}/`;
   if (/^(?:sm|nm|so)\d+$/i.test(value)) return `https://www.nicovideo.jp/watch/${value.toLowerCase()}`;

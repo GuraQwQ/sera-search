@@ -5,6 +5,7 @@ import type { ConnectorDefinition, ConnectorOperation, StructuredClient } from '
 import { sourceConfig } from '../source-config.js';
 import type { Config, DataCoverage, Document, SearchHit, SearchRequest, Source } from '../types.js';
 import { date, document, hit, object, permitted, plain, rows, string } from './shared.js';
+import type { Row } from './shared.js';
 import { reportCoverage } from './operations.js';
 
 const value = z.string().trim().min(1).max(2000), page = z.number().int().min(1).max(10000).default(1);
@@ -62,6 +63,20 @@ function eurostatSummary(data: Record<string, any>) {
 
 const worldBankSourceId = z.number().int().positive().max(9999);
 const worldBankPageSize = 2000;
+const worldBankPageNumber = z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]);
+const worldBankSeries = z.tuple([z.looseObject({ page: worldBankPageNumber, pages: worldBankPageNumber }), z.array(z.looseObject({})).nullable()]);
+function worldBankObservationPage(data: unknown) {
+  const header = Array.isArray(data) ? data[0] as Row | undefined : undefined;
+  const messages = header?.message;
+  if (Array.isArray(messages) && messages.length) {
+    const issue = messages[0] as Row | undefined;
+    const detail = [issue?.id, issue?.key ?? issue?.value].filter(value => typeof value === 'string' || typeof value === 'number').join(' ').slice(0, 200);
+    throw Object.assign(new Error(`World Bank 查询失败${detail ? `（${detail}）` : ''}`), { code: 'WORLD_BANK_ERROR' });
+  }
+  const parsed = worldBankSeries.safeParse(data);
+  if (!parsed.success) throw Object.assign(new Error('World Bank 未返回有效的统计分页'), { code: 'CONTENT_INVALID' });
+  return parsed.data;
+}
 interface IndicatorNote { note: string; unit: unknown }
 const worldBankDirectory = new Map<string, { entries: { id: string; title: string }[]; notes: Map<string, IndicatorNote>; more: boolean; expires: number }>();
 
@@ -187,14 +202,30 @@ export function createPublicDataSources(config: Config): Source[] {
             limitations: [`仅在数据源 ${sourceId} 的指标名称和代码中匹配；已扫描目录第 ${p.page} 页（${directory.entries.length} 条）`, ...(noteUnavailable ? ['首条指标口径暂未取得，可按指标代码读取'] : [])],
           });
         },
-        observations: async (request, p, client) => { const indicator = p.indicator ?? request.query, span = request.since || request.until ? `${request.since?.slice(0, 4) ?? '1960'}:${request.until?.slice(0, 4) ?? new Date().getUTCFullYear()}` : undefined; const query = { format: 'json', date: span, page: p.page, per_page: request.limit }, path = `country/${encodeURIComponent(p.country)}/indicator/${encodeURIComponent(indicator)}`, v = await client(path, request.signal, query); if (!Array.isArray(v)) throw new Error('World Bank 未返回统计分页数组'); const url = queryUrl('https://api.worldbank.org/v2/', path, query), more = p.page < Number(v[0]?.pages); return results(request, id, hit(id, { title: `${indicator} · ${p.country}`, url, snippet: `${v[1]?.length ?? 0} 条观测；单位与缺失值见记录`, locator: { kind: 'record', id: url }, metadata: { record: v, indicator, country: p.country, timePrecision: 'year' } }), 'country-indicator-page', { truncated: more, nextCursor: more ? String(p.page + 1) : undefined, limitations: ['日期条件按年映射，年内精度不可由该序列保证'] }); },
+        observations: async (request, p, client) => {
+          const indicator = p.indicator ?? request.query;
+          const span = request.since || request.until ? `${request.since?.slice(0, 4) ?? '1960'}:${request.until?.slice(0, 4) ?? new Date().getUTCFullYear()}` : undefined;
+          const query = { format: 'json', date: span, page: p.page, per_page: request.limit };
+          const path = `country/${encodeURIComponent(p.country)}/indicator/${encodeURIComponent(indicator)}`;
+          const data = worldBankObservationPage(await client(path, request.signal, query));
+          const length = data[1]?.length ?? 0, more = p.page < Number(data[0].pages);
+          const url = queryUrl('https://api.worldbank.org/v2/', path, query);
+          return results(request, id, length ? hit(id, { title: `${indicator} · ${p.country}`, url,
+            snippet: `${length} 条观测；单位与缺失值见记录`, locator: { kind: 'record', id: url },
+            metadata: { record: data, indicator, country: p.country, timePrecision: 'year' } }) : [], 'country-indicator-page',
+          { truncated: more, nextCursor: more ? String(p.page + 1) : undefined, limitations: ['日期条件按年映射，年内精度不可由该序列保证'] });
+        },
       }, read: async (url, signal, _options, client) => { const parsed = new URL(url); if (parsed.hostname === 'data.worldbank.org') {
         const key = pathId(url, ['data.worldbank.org'], /^\/indicator\/([\w.-]+)\/?$/), source = parsed.searchParams.get('source');
         const item = (await exactIndicator(key, source ? worldBankSourceId.parse(Number(source)) : undefined, signal, client))[0];
         if (!item) throw new Error('指标不存在');
         return record(id, url, key, string(item.name), item, { units: item.unit });
       }
-        if (parsed.hostname !== 'api.worldbank.org' || !/^\/v2\/country\/[^/]+\/indicator\/[^/]+$/.test(parsed.pathname)) throw new Error('需要 World Bank 指标或序列链接'); const v = await client(parsed.pathname.slice(4), signal, Object.fromEntries(parsed.searchParams)); return record(id, url, url, 'World Bank 统计序列', v, { contentScope: 'indicator-observation-page' }); } });
+        if (parsed.hostname !== 'api.worldbank.org' || !/^\/v2\/countr(?:y|ies)\/[^/]+\/indicators?\/[^/]+\/?$/.test(parsed.pathname)) throw new Error('需要 World Bank 指标或序列链接');
+        const query = { ...Object.fromEntries(parsed.searchParams), format: 'json' };
+        const data = worldBankObservationPage(await client(parsed.pathname.slice(4), signal, query));
+        return record(id, url, url, 'World Bank 统计序列', data, { contentType: 'statistical-timeseries', contentScope: 'indicator-observation-page' });
+      } });
     }
     if (id === 'un-comtrade') {
       const search = async (request: SearchRequest, p: Record<string, any>, client: StructuredClient) => {
@@ -274,7 +305,18 @@ export function createPublicDataSources(config: Config): Source[] {
       const key = pathId(url, ['www.metmuseum.org', 'metmuseum.org'], /^\/art\/collection\/search\/(\d+)\/?$/), v = await client(`v1/objects/${key}`, signal);
       return record(id, url, key, string(v.title), v, { contentScope: 'museum-object', isPublicDomain: v.isPublicDomain, imageUrl: v.isPublicDomain ? v.primaryImage : undefined, attribution: 'The Metropolitan Museum of Art' });
     } });
-    if (id === 'artic') return createStructuredSource(config, def, { search: { artworks: async (request, p, client) => { const v = await client('artworks/search', request.signal, { q: request.query, page: p.page, limit: request.limit, fields: 'id,title,date_display,artist_display,image_id,is_public_domain,thumbnail' }), entries = rows(v.data, 'AIC'), more = p.page < Number(v.pagination?.total_pages); return results(request, id, entries.flatMap(item => hit(id, { title: string(item.title), url: `https://www.artic.edu/artworks/${item.id}`, snippet: [item.artist_display, item.date_display].filter(Boolean).join(' · '), locator: { kind: 'record', id: String(item.id) }, metadata: { record: item, imageId: item.image_id, iiifBase: v.config?.iiif_url, isPublicDomain: item.is_public_domain, attribution: 'Art Institute of Chicago' } })), 'artic-collection-search', { truncated: more, nextCursor: more ? String(p.page + 1) : undefined }); } }, read: async (url, signal, _options, client) => { const key = pathId(url, ['www.artic.edu', 'artic.edu'], /^\/artworks\/(\d+)(?:\/[^/]*)?\/?$/), v = await client(`artworks/${key}`, signal); return record(id, url, key, string(v.data?.title), v.data, { contentScope: 'museum-object', iiifBase: v.config?.iiif_url, imageId: v.data?.image_id, isPublicDomain: v.data?.is_public_domain, attribution: 'Art Institute of Chicago' }); } });
+    if (id === 'artic') return createStructuredSource(config, def, { search: { artworks: async (request, p, client) => { const v = await client('artworks/search', request.signal, { q: request.query, page: p.page, limit: request.limit, fields: 'id,title,date_display,artist_display,image_id,is_public_domain,thumbnail' }), entries = rows(v.data, 'AIC'), more = p.page < Number(v.pagination?.total_pages); return results(request, id, entries.flatMap(item => hit(id, { title: string(item.title), url: `https://www.artic.edu/artworks/${item.id}`, snippet: [item.artist_display, item.date_display].filter(Boolean).join(' · '), locator: { kind: 'record', id: String(item.id) }, metadata: { record: item, imageId: item.image_id, iiifBase: v.config?.iiif_url, isPublicDomain: item.is_public_domain, attribution: 'Art Institute of Chicago' } })), 'artic-collection-search', { truncated: more, nextCursor: more ? String(p.page + 1) : undefined }); } }, read: async (url, signal, _options, client) => {
+      const address = new URL(url);
+      const key = address.hostname === 'api.artic.edu'
+        ? pathId(url, ['api.artic.edu'], /^\/api\/v1\/artworks\/(\d+)\/?$/)
+        : pathId(url, ['www.artic.edu', 'artic.edu'], /^\/artworks\/(\d+)(?:\/[^/]*)?\/?$/);
+      const fields = address.searchParams.get('fields');
+      const v = await client(`artworks/${key}`, signal, { fields: fields ? [...new Set([...fields.split(','), 'id', 'title', 'image_id', 'is_public_domain'])].join(',') : undefined });
+      const item = object(v.data, 'AIC 馆藏作品');
+      if (String(item.id) !== key) throw Object.assign(new Error('AIC 返回的作品 ID 与请求不符'), { code: 'CONTENT_MISMATCH' });
+      return record(id, url, key, string(item.title), item, { contentType: 'artwork', contentScope: 'museum-object', iiifBase: v.config?.iiif_url,
+        imageId: item.image_id, isPublicDomain: item.is_public_domain, attribution: 'Art Institute of Chicago' });
+    } });
     throw new Error(`公共数据连接器尚未映射：${id}`);
   });
 }

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, rm, realpath, lstat, mkdir } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { serializeFile, writeAtomic } from './files.js';
+import { rustDocTarget } from './official-targets.js';
 import { sourceNames, extensionNames, wikiPreview } from './types.js';
 import type { Config, Document, Evidence, EvidenceObservation, SourceName, EvidenceSource, ContentLocator } from './types.js';
 
@@ -16,7 +17,7 @@ export function canonicalUrl(value: string): string {
     url.pathname = resource.pathname;
     url.search = resource.search;
   }
-  url.hash = '';
+  if (!rustDocTarget(url)) url.hash = '';
   for (const key of [...url.searchParams.keys()]) {
     if (/^utm_/i.test(key) || ['fbclid', 'gclid'].includes(key)) url.searchParams.delete(key);
   }
@@ -116,7 +117,7 @@ export function focusText(content: string, options: FocusOptions, length = 4000,
   for (const line of lines) {
     positions.push(lineOffset);
     const heading = sectionHeading(line);
-    if (heading && sections.length < 50) sections.push({ title: heading.title, offset: lineOffset });
+    if (heading) sections.push({ title: heading.title, offset: lineOffset });
     const nextOffset = lineOffset + Array.from(line).length + 1;
     const inlineData = line.length > 1000 && /^\s*\{"/.test(line) && /_jsxs?\(_components\./.test(line);
     if (inlineData) embedded.push([lineOffset, nextOffset]);

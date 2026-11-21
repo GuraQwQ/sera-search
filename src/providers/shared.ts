@@ -115,6 +115,19 @@ export function plain(value: unknown): string {
   return decoded(string(value).replace(/<[^>]*>/g, ''));
 }
 
+export function isVerificationPage(title: string, content: string): boolean {
+  const prefix = content.slice(0, 4096), opening = plain(prefix);
+  const verificationHeading = /^#{1,6}\s+Performing security verification\s*$/im.test(prefix)
+    || /<h[1-6]\b[^>]*>\s*Performing security verification\s*<\/h[1-6]>/i.test(prefix);
+  return verificationHeading && /\bsecurity service to protect\b/i.test(opening)
+    || /^(?:just a moment|attention required)\b/i.test(plain(title).trim())
+      && (/\/cdn-cgi\/challenge-platform\//i.test(content.slice(0, 8192)) || /\b(?:verify you are human|enable javascript and cookies|checking your browser)\b/i.test(opening));
+}
+
+export function requirePageBody(title: string, content: string) {
+  if (isVerificationPage(title, content)) throw Object.assign(new Error('站点返回了访问校验页，正文暂不可用'), { code: 'PAGE_CHALLENGE' });
+}
+
 export function htmlText(value: string, baseUrl: string, headings = false): string {
   return decoded(value.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<a\b[^>]*href=(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi, (_tag, _quote, href: string, text: string) => {
@@ -170,6 +183,10 @@ export async function response(url: URL | string, init: RequestInit, name: strin
   });
   if (deadline) retryDeadlines.delete(key);
   const result = await fetchResponse(url, init);
+  if (result.headers.get('cf-mitigated') === 'challenge') {
+    await result.body?.cancel();
+    throw Object.assign(new Error(`${name} 返回访问校验页（HTTP ${result.status}）`), { code: 'PAGE_CHALLENGE' });
+  }
   if (!result.ok) {
     const detail = result.status === 401 || result.status === 403 ? '，请核对访问权限或来源配置' : '';
     const retry = result.status === 429 && result.headers.get('retry-after');

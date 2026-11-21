@@ -6,6 +6,7 @@ import { describeOperation, reportCoverage } from './operations.js';
 
 const headers = { 'User-Agent': 'SERA academic-search', Accept: 'application/json' };
 const offsetParams = z.strictObject({ offset: z.number().int().min(0).max(9999).default(0) });
+const crossrefParams = offsetParams.extend({ queryField: z.enum(['title', 'bibliographic']).optional() });
 const pageParams = z.strictObject({ page: z.number().int().min(1).max(10000).default(1) });
 const wikiParams = offsetParams.extend({ continuation: z.string().max(256).optional() });
 
@@ -43,19 +44,20 @@ function crossref(config: ApiConfig): Source {
   const get = (path: string, signal: AbortSignal) => json(endpoint(config, 'https://api.crossref.org/', path), { headers, signal }, 'Crossref');
   return {
     capability: { name: 'crossref', search: true, read: true, configured: config.enabled !== false, category: 'academic', requiresLogin: false, loggedIn: true,
-      operations: [describeOperation('search', '搜索书目，按 offset 续页', ['paper'], offsetParams)], requirement: '公开 DOI 与书目元数据' },
+      operations: [describeOperation('search', '搜索书目；queryField 可指定题名或书目匹配，按 offset 续页', ['paper'], crossrefParams)], requirement: '公开 DOI 与书目元数据' },
     async search(request) {
-      const { offset } = offsetParams.parse(request.params ?? {});
+      const { offset, queryField } = crossrefParams.parse(request.params ?? {});
       const size = Math.min(request.limit, 10000 - offset);
       const url = endpoint(config, 'https://api.crossref.org/', 'works');
-      url.searchParams.set('query', request.query);
+      url.searchParams.set(queryField ? `query.${queryField}` : 'query', request.query);
       url.searchParams.set('rows', String(size));
       if (offset) url.searchParams.set('offset', String(offset));
-      if (request.since) url.searchParams.set('filter', `from-pub-date:${request.since}`);
+      const dates = [request.since && `from-pub-date:${request.since}`, request.until && `until-pub-date:${request.until}`].filter(Boolean);
+      if (dates.length) url.searchParams.set('filter', dates.join(','));
       const result = await json(url, { headers, signal: request.signal }, 'Crossref');
       const message = object(result.message, 'Crossref');
       const next = offset + size, more = next < Number(message['total-results']);
-      pageCoverage(request, 'Crossref 书目检索页', more, more && next <= 9999 ? { offset: next } : undefined);
+      pageCoverage(request, 'Crossref 书目检索页', more, more && next <= 9999 ? { offset: next, queryField } : undefined);
       return rows(message.items, 'Crossref').flatMap(item => {
         const doi = string(item.DOI), target = doi ? `https://doi.org/${doi}` : string(item.URL);
         if (!target || !accepted(request, target)) return [];

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { NotLoggedInError, notLoggedIn } from '../credentials.js';
 import { extractMetadata } from './metadata-parser.js';
 import { describeOperation, reportCoverage, selectOperation } from './operations.js';
-import { object, rows, string, plain, decoded, htmlText, textResponse, date, epoch, hit, endpoint, response, json, document, apiHeaders, permitted } from './shared.js';
+import { object, rows, string, plain, decoded, htmlText, textResponse, date, epoch, hit, endpoint, response, json, document, apiHeaders, permitted, requirePageBody } from './shared.js';
 
 function github(config: ApiConfig): Source {
   const headers: Record<string, string> = { Accept: 'application/vnd.github.text-match+json', 'User-Agent': 'SERA', 'X-GitHub-Api-Version': '2022-11-28' };
@@ -270,6 +270,7 @@ export function createHttpSources(config: Config): Source[] {
         const decoded = await textResponse(page), text = decoded.text;
         const html = /html/i.test(type);
         const title = html ? text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? url : url;
+        if (html) requirePageBody(title, text);
         if (/json/i.test(type) || /\.json$/i.test(parsed.pathname)) {
           try { JSON.parse(text); } catch { throw Object.assign(new Error('公开 API 未返回有效 JSON'), { code: 'CONTENT_INVALID' }); }
         }
@@ -306,6 +307,7 @@ export function createHttpSources(config: Config): Source[] {
           if (start < 0) throw new Error('Jina Reader 未返回可识别的正文');
           title = text.match(/^Title: (.*)$/m)?.[1] ?? ''; content = text.slice(start + marker.length).replace(/^\r?\n(?:\r?\n)?/, '');
         }
+        requirePageBody(title, content);
         const bodyAvailable = hasBody(title, content);
         const page = document('web', actualUrl, title, content || title, { metadata: { extraction: 'jina-reader', contentScope: bodyAvailable ? 'server-returned-text' : 'page-shell', bodyAvailable, ...(warning ? { warning } : {}) } });
         if (bodyAvailable) return page;
@@ -315,7 +317,12 @@ export function createHttpSources(config: Config): Source[] {
         const page = await raw();
         if (readerError) page.metadata = { ...page.metadata, readerFallbackCode: (readerError as { code?: string }).code ?? 'READER_FAILED' };
         return page;
-      } catch (error) { if (signal.aborted || !shell) throw error; return { ...shell, metadata: { ...shell.metadata, fallbackCode: (error as { code?: string }).code ?? 'READ_FAILED' } }; }
+      } catch (error) {
+        if (signal.aborted || (error as { code?: string }).code === 'PAGE_CHALLENGE') throw error;
+        if ((readerError as { code?: string } | undefined)?.code === 'PAGE_CHALLENGE') throw readerError;
+        if (!shell) throw error;
+        return { ...shell, metadata: { ...shell.metadata, fallbackCode: (error as { code?: string }).code ?? 'READ_FAILED' } };
+      }
     },
   };
   return [exa, tavily, brave, github(config.github), bilibili, v2ex, web];

@@ -88,7 +88,7 @@ export function createStructuredSource(config: Config, definition: ConnectorDefi
   const source: Source = {
     connector: definition,
     capability: { name: definition.id, platforms: definition.platforms ?? relatedPlatforms[definition.id] ?? [definition.id], search: allowed.length > 0, read: Boolean(hooks.read || definition.read), configured: settings.enabled !== false, requiresLogin: required, loggedIn: !required || Boolean(settings.apiKey), category: 'catalog', accessMethod: 'api', contentTypes: [...new Set(operations.flatMap(item => item.contentTypes))], operations, access: fallbackAccess, requirement: definition.label ?? definition.id, limitations: definition.limitations },
-    async search(request) {
+    ...(entries.length ? { async search(request: SearchRequest) {
       const name = request.operation ?? (definition.id === 'github' ? request.githubType : undefined) ?? allowed[0]?.[0], operation = name && definition.operations[name];
       if (!name && entries.length && !allowed.length) throw Object.assign(new Error('此来源的操作需要付费或只有一次性试用额度'), { code: 'SOURCE_EXCLUDED' });
       if (!operation || !name) throw Object.assign(new Error('操作不存在，请查看 channels'), { code: 'UNSUPPORTED_OPERATION' });
@@ -122,7 +122,7 @@ export function createStructuredSource(config: Config, definition: ConnectorDefi
         return [{ source: definition.id, url, title: plain(at(item, output.title)) || url, snippet: plain(output.snippet ? at(item, output.snippet) : ''), publishedAt: output.published_at ? date(at(item, output.published_at)) : undefined,
           ...(id !== undefined ? { locator: { kind: 'record' as const, id: String(id) } } : {}), metadata: { record: item, contentType: operation.content_types[0], connector: definition.id } }];
       });
-    },
+    } } : {}),
     ...(hooks.read || definition.read ? { read: async (url: string, signal: AbortSignal, options?: ReadOptions) => {
       const access = accessState(config, source, 'read', definition.read?.access ?? fallbackAccess); if (access.code) throw Object.assign(new Error(access.reason), { code: access.code });
       if (!source.capability.configured) throw Object.assign(new Error('来源已停用'), { code: 'SOURCE_DISABLED' });

@@ -81,9 +81,21 @@ export function runView(run: SourceRun) {
   };
 }
 
-export function readView<T extends { content?: string; fragments?: ReadReport['fragments']; runs?: SourceRun[] }>(value: T) {
-  const { fragments, runs, ...rest } = value;
+export function readView<T extends { content?: string; offset?: number; sections?: ReadReport['sections']; fragments?: ReadReport['fragments']; runs?: SourceRun[] }>(value: T) {
+  const { fragments, runs, sections, ...rest } = value;
+  const nearby = new Set<NonNullable<ReadReport['sections']>[number]>();
+  if (sections?.length) {
+    for (const { offset } of fragments?.length ? fragments : [{ offset: value.offset ?? 0 }]) {
+      const before = sections.findLast(section => section.offset <= offset);
+      const after = sections.find(section => section.offset > offset);
+      if (before) nearby.add(before);
+      if (after) nearby.add(after);
+    }
+  }
   return { ...rest, ...(fragments?.length ? { fragments: fragments.map(({ content: _content, ...range }) => range) } : {}),
+    ...(nearby.size ? { sections: [...nearby].sort((a, b) => a.offset - b.offset).map(({ title, offset }) =>
+      ({ title: preview(title.replace(/\[([^\]\n]+)\]\(https?:\/\/[^)]+\)/gi, (_, label: string) => label === '¶' ? '' : label).trim(), 120), offset })),
+      ...(nearby.size < sections!.length ? { sectionCount: sections!.length } : {}) } : {}),
     ...(runs?.length ? { runs: runs.map(runView) } : {}) };
 }
 

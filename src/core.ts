@@ -11,7 +11,7 @@ import { canonicalUrl, retrievalKey, publisher, textPage, focusText, wikiLeadOff
 import { errorMessage, validationMessage } from './config.js';
 import { createHttpSources } from './providers/http.js';
 import { createPlatformSources, siteForUrl } from './providers/platform.js';
-import { withoutAuthentication, withRequestLimits } from './providers/shared.js';
+import { isVerificationPage, requirePageBody, withoutAuthentication, withRequestLimits } from './providers/shared.js';
 import { authKey, invalidateCredential, notLoggedIn, apiSources } from './credentials.js';
 import { createWebSources } from './providers/web-apis.js';
 import { createAcademicSources } from './providers/academic.js';
@@ -266,7 +266,8 @@ export class Engine {
 
   private matchesRead(document: Document, options: ReadOptions) {
     if (document.metadata?.objectKind === 'comments' || !this.matchesMaterial(document, options.contentTypes) || !this.matchesLocator(document, options.locator)) return false;
-    if (document.source === 'web' && Boolean(document.metadata?.raw) !== Boolean(options.raw)) return false;
+    if ((document.source === 'web' || typeof document.metadata?.raw === 'boolean') && Boolean(document.metadata?.raw) !== Boolean(options.raw)) return false;
+    if (document.contentKind === 'page' && isVerificationPage(document.title, document.content)) return false;
     const previous = document.metadata?.readRequest as { operation?: string; params?: Record<string, unknown> } | undefined;
     return previous?.operation === options.operation && JSON.stringify(previous?.params ?? {}) === JSON.stringify(options.params ?? {});
   }
@@ -590,6 +591,7 @@ export class Engine {
         const operation = await httpTrace.run(requests, () => this.readOperation(source, url, input, signal));
         const restricted = this.accessFailure(source, operation ?? 'read'); if (restricted) { runs.push({ ...restricted, network: networkReport(requests, this.config) }); continue; }
         const observed = await httpTrace.run(requests, () => source.read!(url, signal, { ...input, operation }));
+        if (observed.contentKind === 'page') requirePageBody(observed.title, observed.content);
         const document: Document = { ...observed, metadata: { ...observed.metadata, ...(input.operation || Object.keys(input.params ?? {}).length ? { readRequest: { operation: input.operation, params: input.params ?? {} } } : {}) } };
         if (!this.matchesLocator(document, input.locator)) throw Object.assign(new Error('读取结果未定位到请求的片段或事件'), { code: 'CONTENT_MISMATCH' });
         if (typeof document.content !== 'string' || !document.content.trim()) throw new Error('读取结果没有正文或有效元数据');
@@ -623,8 +625,11 @@ export class Engine {
           return { status: 'partial', document: metadata, ...view(document), cacheHit: false, runs, cacheWarnings };
         }
       } catch (error) {
-        runs.push({ ...await this.failure(name, error, started, signal), network: networkReport(requests, this.config) });
-        if (options.signal?.aborted) break;
+        const failure = await this.failure(name, error, started, signal);
+        runs.push({ ...failure, network: networkReport(requests, this.config) });
+        const rejectedTarget = failure.code === 'WORLD_BANK_ERROR' || failure.code === 'ANCHOR_NOT_FOUND'
+          || ['crates-io', 'w3c'].includes(name) && failure.code === 'CONTENT_MISMATCH';
+        if (options.signal?.aborted || (!input.sources && name === specific && rejectedTarget)) break;
       }
     }
     const nextSteps = [...new Set(runs.map(run => run.retryAt ? `此入口在 ${run.retryAt} 后重试；先补查其他允许的来源。`

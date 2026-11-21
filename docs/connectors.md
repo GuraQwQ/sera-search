@@ -152,6 +152,20 @@ Exa、Tavily、Brave、SerpAPI 等免费与已购余额共用接口的来源，�
 
 `world-bank` 的 `indicators` 按代码直查，或在指定数据源的指标名称和代码中检索。关键词默认使用世界发展指标（`sourceId:2`），其他数据源可传 `sourceId`。每次读取一页轻量目录，按 `coverage.nextCursor` 中的参数续查，`limit` 只控制返回的命中数。关键词首条命中最多补查一次指标口径，并随该目录短暂复用。
 
+`world-bank` 直读序列链接时以 JSON 请求上游，保留日期、国家、指标和分页。上游业务错误以 `WORLD_BANK_ERROR` 返回，有效的空页按无命中处理。
+
+`crossref` 的 `search` 可用 `params.queryField` 选择 `title` 或 `bibliographic`，将 `query` 交给 Crossref 对应字段；`since` 和 `until` 直接约束上游出版日期。按 `coverage.nextCursor` 续页。
+
+`ietf-rfc` 支持 `sera read "RFC 9110"`、RFC Editor 和 IETF Datatracker 的 RFC 链接。正文来自 RFC Editor 的官方文本，证据附 Datatracker 的标准状态与双向更新、废止关系。`npm-registry` 直读 [官方包版本链接](https://registry.npmjs.org/@modelcontextprotocol%2Fsdk/1.25.2)，返回 Node 版本约束、各类直接依赖和发布物完整性字段。包搜索和依赖图仍可按对应入口调用。
+
+`crates-io` 直读精确版本链接，返回最低 Rust 版本、撤回状态与校验和。传 [docs.rs 固定版本的方法链接](https://docs.rs/regex/1.11.1/regex/struct.RegexBuilder.html#method.unicode) 可定位对应方法，证据 URL 保留锚点。
+
+`usgs-comcat` 支持 `sera read usgs:official20110311054624120_30`、事件页和单事件 GeoJSON。证据将首选解的震级、位置、深度和时刻与其他测定解分开。
+
+`w3c` 支持规范短链接、日期固定版、API 元数据和版本历史。规范正文以官方固定版保存，证据附标准状态、发布日期、历史及前后版本链接。历史页按 `nextCursor` 给出的 API 链接继续读取。
+
+`artic` 可直接读取官网作品页和官方作品详情 API，保留馆方版权标记与 IIIF 图像信息。`loc-iiif` 按 `tile.loc.gov` 的公开 `info.json` 读取单页尺寸和服务标识。出现站点校验页时，读取结果会报告 `PAGE_CHALLENGE`。
+
 `rcsb-pdb` 的 `structures` 在搜索后用一次有时限的批量详情补充结构名称、实验方法、分辨率和物种。部分详情未取得时仍返回原有 PDB ID，可继续按 ID 读取。
 
 `type` 支持 `rest`、`graphql`、`sdmx`、`mediawiki`、`custom`。标准 JSON 请求可由声明直接执行；SDMX 维度解释、MediaWiki 多站点、XML、WARC、流式压缩和浏览器交互由 `ConnectorHooks` 保留协议语义。导出中缺少 `request`／`output` 的内置动作依赖已注册处理器，不能当作独立的通用 HTTP 声明运行。

@@ -2,6 +2,8 @@
 
 CLI 和 MCP 默认返回正文窗口、原文坐标、当前观测和必要的来源诊断。可用 `--full` 或 `full:true` 查看观测历史、片段正文及完整诊断。聚焦结果的 `content` 按原文顺序拼接，各片段在 `fragments` 中保留原文坐标。批读中 `duplicateOf` 指向相同结果首次出现的输入位置，从 0 开始计数。`metadataTruncated` 提示摘要省略了元数据字段。`hitsTruncated` 和 `totalHits` 提示候选输出达到预算。完整证据可用同一 ID 继续回读。
 
+聚焦阅读默认返回片段附近的章节，目录缩减时 `sectionCount` 给出可识别的章节总数。用 `full` 查看完整目录，章节偏移均指向原文。
+
 结构化来源可在 `snippet` 或 `evidence.metadata.summary` 提供关键值与报告范围。`recordPreview` 和 `externalIdSample` 只提供字段预览或样本，完整记录可继续读取。同一份维基原文的默认阅读窗口会跳过开头的模板，`--raw` 或 `raw:true` 从原文开头读取。维基标题可出现在聚焦结果的 `sections` 和 `contexts` 中，所有坐标保持相对于原文。
 
 Steam 商店与维基的简明首读可用 `preview` 返回清洗后的文字，`nextOffset` 指向证据中的原文起点。维基的 `read` 和 `evidence` 预览清理内链和引注，`fragments`、分页的 `offset` 与 `nextOffset` 继续使用原文坐标。引用时用证据 ID 和坐标回读，或以 `raw` 或 `full` 取得原文窗口。Wikidata 的 `externalIdCount` 给出声明总数，默认输出对外部 ID 做字节限制，完整列表用 `full` 查看。

@@ -13,7 +13,7 @@
 | 学术论文 | Crossref、OpenAlex、arXiv | `--sources crossref,openalex`，或 OpenCLI `arxiv`；DOI、书目、作者及开放访问链接不等于全文 |
 | 医学与生命科学 | PubMed、PMC、Europe PMC | `--sources pubmed` 返回书目与摘要；全文继续到 PMC／出版者。可扩展 [Europe PMC REST](https://europepmc.org/RestfulWebService) 的记录与开放全文 |
 | 软件包与开发问题 | npm、PyPI、crates、Maven、NuGet、GitHub、Stack Overflow | 包索引的 OpenCLI 搜索配合 GitHub 读取；版本、发布日和仓库链接分别核对，平台能力看实时清单 |
-| 标准、法规、政策 | IETF RFC、国家法律法规数据库、中国政府网 | OpenCLI `rfc`／`gov-law`／`gov-policy`；可扩展 [IETF Datatracker API](https://datatracker.ietf.org/api/)，查询有效版本、更新和废止关系 |
+| 标准、法规、政策 | IETF RFC、W3C、国家法律法规数据库、中国政府网 | `read "RFC 9110"` 查 RFC 官方原文、标准状态及更新关系；`read` W3C 官方规范或历史链接查固定版本；OpenCLI `rfc`／`gov-law`／`gov-policy` 提供发现入口 |
 | 财经、统计与公共数据 | SEC EDGAR、政府数据站、CKAN 数据门户 | 优先官方原始公告／JSON／CSV；[SEC 数据 API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)适合公司申报和财务事实，[CKAN API](https://docs.ckan.org/en/latest/api/)适合数据集发现 |
 | 音乐作品与发行资料 | MusicBrainz、Last.fm、Discogs、ListenBrainz | 按音乐实体或用户播放对象选择对应来源，MBID、发行 ID、语言与版本分别核对 |
 | 动画、漫画、人物与制作资料 | Bangumi、AniList、Jikan、MangaDex | 明确指定对应 API 来源；作品元数据、章节目录与正文分别判断 |
